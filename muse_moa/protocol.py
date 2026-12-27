@@ -63,17 +63,27 @@ def encode(obj):
         raise Block('invalid JSON value') from exc
 
 
-def _local_schema(obj, depth=0):
+def _local_schema(obj, depth=0, position='schema'):
+    """Reject schema references, not property names or arbitrary literal data."""
     require(depth <= 64, 'schema nesting limit')
     if isinstance(obj, dict):
         require(all(type(k) is str for k in obj), 'non-string schema key')
-        require(not any(k in obj for k in ('$ref', '$dynamicRef', '$recursiveRef', '$schema', '$id')),
-                'nonlocal or referenced schema')
-        for item in obj.values():
-            _local_schema(item, depth + 1)
+        if position == 'schema':
+            require(not any(k in obj for k in ('$ref', '$dynamicRef', '$recursiveRef', '$schema', '$id')),
+                    'nonlocal or referenced schema')
+        for name, item in obj.items():
+            # Values of a property map are schemas, even for a field named 'const'.
+            child = 'schema'
+            if position == 'data' or (position == 'schema' and name in (
+                    'const', 'enum', 'default', 'examples', 'dependentRequired')):
+                child = 'data'
+            elif position == 'schema' and name in ('properties', 'patternProperties', 'dependentSchemas',
+                                                    '$defs', 'definitions', 'dependencies'):
+                child = 'map'
+            _local_schema(item, depth + 1, child)
     elif isinstance(obj, list):
         for item in obj:
-            _local_schema(item, depth + 1)
+            _local_schema(item, depth + 1, position)
 
 
 def check_schema(schema):
@@ -112,8 +122,8 @@ def _name(value):
     return type(value) is str and NAME_PATTERN.fullmatch(value) and value != 'final'
 
 
-def _annotate_fixed_objects(schema):
-    """Mark keys evaluated only in matching exact-object branches.
+def _prepare_arguments(schema, annotate):
+    """Check argument policies and mark keys evaluated in matching exact-object branches.
 
     Called on a validated private copy. Only descend into combinations that
     evaluate the same instance, never into property or array item schemas.
@@ -121,20 +131,27 @@ def _annotate_fixed_objects(schema):
     """
     if not isinstance(schema, dict):
         return schema
-    if 'const' in schema or 'enum' in schema:
+    # An open branch of either kind can annotate arbitrary keys as evaluated,
+    # defeating a default closure on the enclosing argument object.
+    require(schema.get('unevaluatedProperties', False) is False and
+            schema.get('additionalProperties', False) is False, 'unsupported open arguments')
+    exact = 'const' in schema or 'enum' in schema
+    # An exact value or explicit closure stops further annotations, not policy checks.
+    annotate = annotate and 'unevaluatedProperties' not in schema
+    descend = annotate and not exact
+    for keyword in ('oneOf', 'anyOf', 'allOf'):
+        if keyword in schema:
+            schema[keyword] = [_prepare_arguments(item, descend) for item in schema[keyword]]
+    if 'if' in schema:  # then/else have no effect without a sibling if.
+        for keyword in ('if', 'then', 'else'):
+            if keyword in schema:
+                schema[keyword] = _prepare_arguments(schema[keyword], descend)
+    for name, item in schema.get('dependentSchemas', {}).items():
+        schema['dependentSchemas'][name] = _prepare_arguments(item, descend)
+    if exact and annotate:
         values = [schema['const']] if 'const' in schema else schema['enum']
         keys = {key: True for value in values if isinstance(value, dict) for key in value}
         return {'allOf': [schema], 'properties': keys} if keys else schema
-    if 'unevaluatedProperties' in schema:
-        return schema  # Do not change the meaning of a caller's own closure.
-    for keyword in ('oneOf', 'anyOf', 'allOf'):
-        if keyword in schema:
-            schema[keyword] = [_annotate_fixed_objects(item) for item in schema[keyword]]
-    for keyword in ('if', 'then', 'else'):
-        if keyword in schema:
-            schema[keyword] = _annotate_fixed_objects(schema[keyword])
-    for name, item in schema.get('dependentSchemas', {}).items():
-        schema['dependentSchemas'][name] = _annotate_fixed_objects(item)
     return schema
 
 
@@ -158,10 +175,10 @@ def catalog(tools, choice):
         # keywords do not annotate properties, so closing them again can
         # incorrectly exclude every nonempty object in the enumeration.
         if not schema.keys() & {'additionalProperties', 'enum', 'const'}:
-            require(schema.get('unevaluatedProperties', False) is False, 'unsupported open arguments')
             composed = any(k in schema for k in ('oneOf', 'allOf', 'anyOf', 'if', 'dependentSchemas'))
+            schema = _prepare_arguments(schema, annotate=composed)
             if composed:
-                schema = dict(_annotate_fixed_objects(schema), unevaluatedProperties=False)
+                schema = dict(schema, unevaluatedProperties=False)
             else:
                 schema = dict(schema, additionalProperties=False)
         menu[name] = dict(description=description, parameters=schema)

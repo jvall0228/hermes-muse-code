@@ -179,7 +179,7 @@ class History(unittest.TestCase):
         value = self.gate.read(call)
         request = dict(type='function', id=call.id, function=vars(call.function))
         return [dict(role='assistant', content='', tool_calls=[request]),
-                dict(role='tool', tool_call_id=call.id, content=json.dumps({name: value}))]
+                dict(role='tool', tool_call_id=call.id, content=self.gate.receipt(name, value))]
 
     def test_only_original_task_and_exact_prepared_advice(self):
         self.gate.guidance = 'prepared advice'
@@ -195,6 +195,18 @@ class History(unittest.TestCase):
         for i, messages in enumerate(histories):
             with self.subTest(case=i), self.assertRaises(m.Block):
                 self.gate.check(messages)
+
+    def test_advisor_line_breaks_are_data_not_document_framing(self):
+        for text in ('first\r\nsecond', 'a\u2028b\u2029c', 'a\x85b'):
+            self.gate.guidance = text
+            msg = dict(role='user', content=text)
+            self.assertEqual(self.gate.check([self.user, msg], wire=True), self.gate.names)
+            with self.assertRaises(m.Block):
+                self.gate.check([self.user, dict(msg, content='\n'.join(text.splitlines()))], wire=True)
+        for text in (None, '', ' \r\n\t', 'bad\ud800', 'bad\x00', 'bad\x1b', 'bad\x7f', 'bad\rreturn'):
+            self.gate.guidance = text
+            with self.assertRaises(m.Block):
+                self.gate.check([self.user, dict(role='user', content=text)], wire=True)
 
     def test_receipts_bind_exact_order_id_arguments_and_hash(self):
         user = self.user
@@ -351,6 +363,14 @@ class Runner(unittest.TestCase):
             choice = NS(finish_reason='stop', message=NS(tool_calls=None, content='done'))
         return NS(model=m.MODELS[0], choices=[choice])
 
+    def test_provider_error_from_a_frozen_copy_is_explained(self):
+        class SnapshotBlock(ValueError):
+            hermes_muse_moa_abort = 'muse-moa/v1'
+
+        for kind in (SnapshotBlock, m.Block):
+            self.assertEqual(ask._diagnostic(kind('unqualified Muse binary')), 'unqualified Muse binary')
+        self.assertEqual(ask._diagnostic(ValueError('private data')), 'ValueError')
+
     def test_fresh_home_stages_documents_in_its_own_scratch(self):
         from hermes_constants import set_hermes_home_override, reset_hermes_home_override
         with tempfile.TemporaryDirectory(dir=D) as td:
@@ -391,6 +411,68 @@ class Runner(unittest.TestCase):
             ask.ask('ops', 'check', self.docs)
         self.assertEqual(self.actor_steps, 0)
 
+    def test_parent_lost_during_startup_cannot_begin_a_trial(self):
+        env = {'_MUSE_MOA_TRIAL_PARENT': str(os.getpid()),
+               '_MUSE_MOA_TRIAL_DEADLINE': str(ask.time.monotonic() + 30)}
+        with patch.dict(os.environ, env), patch.object(ask, 'ask') as run:
+            with self.assertRaisesRegex(m.Block, 'trial cancelled'):
+                ask._one_shot('ops', dict(task='test', documents=self.docs))
+            run.assert_not_called()
+
+    def test_advice_past_the_deadline_cannot_race_a_delayed_timer(self):
+        from tools.context import set_interrupt
+        # The real watchdog may fire during teardown, even with a synthetic clock.
+        self.addCleanup(set_interrupt, False)
+        now = 1.
+
+        def late_advice(**kwargs):
+            nonlocal now
+            self.assertTrue(kwargs.get('_moa_prepare_only'), 'actor started after interruption')
+            ready = self.create(**kwargs)
+            now = 61.
+            return ready
+
+        create = ask.M.MoAClient.return_value.chat.completions.create
+        create.side_effect = late_advice
+        with patch.object(ask, 'time', NS(monotonic=lambda: now)), \
+                patch.dict(os.environ, {'_MUSE_MOA_TRIAL_DEADLINE': '61'}), \
+                patch.object(calls, 'handle_function_call') as dispatch:
+            with self.assertRaisesRegex(m.Block, 'cancelled'):
+                ask._one_shot('ops', dict(task='check', documents=self.docs))
+            dispatch.assert_not_called()
+        self.assertEqual(self.actor_steps, 0)
+        create.assert_called_once()
+
+    def test_stop_at_each_boundary_never_dispatches_or_accepts_a_late_result(self):
+        from tools.context import set_interrupt
+        expected = ['prepare', 'actor', 'issue', 'read', 'prepare', 'actor']
+        create = ask.M.MoAClient.return_value.chat.completions.create
+
+        def observed(label, fn):
+            def invoke(*args, **kwargs):
+                steps.append('prepare' if kwargs.get('_moa_prepare_only') else label)
+                self.assertLessEqual(len(steps), stop, f'{label} started after interruption')
+                result = fn(*args, **kwargs)
+                if len(steps) == stop:
+                    set_interrupt(True)
+                return result
+            return invoke
+
+        create.side_effect = observed('actor', self.create)
+        with patch.object(Documents, 'issue', observed('issue', Documents.issue)), \
+                patch.object(calls, 'handle_function_call', observed('read', calls.handle_function_call)):
+            for stop in range(len(expected) + 1):
+                with self.subTest(stop=stop):
+                    self.actor_steps = 0
+                    steps = []
+                    set_interrupt(stop == 0)
+                    try:
+                        with self.assertRaisesRegex(m.Block, 'cancelled'):
+                            ask.ask('ops', 'check', self.docs)
+                        self.assertEqual(steps, expected[:stop])
+                    finally:
+                        set_interrupt(False)
+
     def test_substituted_actor_stops_before_request(self):
         self.tamper = 'actor'
         with self.assertRaisesRegex(m.Block, 'actor'):
@@ -425,6 +507,32 @@ class Runner(unittest.TestCase):
                 ask.ask('ops', 'check', self.docs)
             dispatch.assert_called_once()
         self.assertEqual(self.actor_steps, 1)
+
+    def test_exact_multiline_advice_survives_a_read(self):
+        advice = 'Read plan.\r\nUse only the receipt.\u2028Do not guess.'
+        client = ask.M.MoAClient.return_value.chat.completions
+        client._ref_cache_outputs = [('zai:glm-5.3', advice, False)]
+        def multiline(**kwargs):
+            result = self.create(**kwargs)
+            if kwargs.get('_moa_prepare_only'):
+                result['guidance'] = result['messages'][-1]['content'] = advice
+            else:
+                self.assertEqual(kwargs['_moa_prepared_request']['messages'][-1]['content'], advice)
+            return result
+        client.create.side_effect = multiline
+        self.assertEqual(ask.ask('ops', 'check', self.docs)['read'], ['plan'])
+        self.assertEqual(self.actor_steps, 2)
+
+    def test_actor_receipt_keeps_utf8_document_text(self):
+        text = 'Café: €50 😀 界\nNext | line'
+        self.docs['plan'] = text + '\n'
+        result = ask.ask('ops', 'check', self.docs)
+        self.assertEqual(result['read'], ['plan'])
+        final = ask.M.MoAClient.return_value.chat.completions.create.call_args.kwargs
+        content = final['_moa_prepared_request']['messages'][-2]['content']
+        self.assertEqual(json.loads(content), {'plan': text})
+        self.assertIn('Café: €50 😀 界', content)
+        self.assertNotIn('\\u', content)
 
     def test_valid_runner_dispatches_only_the_requested_label(self):
         with patch.object(calls, 'handle_function_call', wraps=calls.handle_function_call) as dispatch:

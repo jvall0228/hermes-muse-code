@@ -101,7 +101,11 @@ class Scope:
         history = messages[i + 1:]
         if history and history[-1].get('role') == 'user':
             advice = getattr(self, 'guidance', None)
-            validate_text(advice, 'guidance', bounded=False)
+            # Advice travels as JSON, not a line-numbered snapshot. Permit
+            # standard line breaks only on a validation copy; compare verbatim.
+            require(type(advice) is str, 'invalid guidance')
+            check_text = re.sub(r'\r\n|[\x85\u2028\u2029]', '\n', advice)
+            validate_text(check_text, 'guidance', bounded=False)
             require(history[-1] == {'role': 'user', 'content': advice}, 'wrong guidance')
             history = history[:-1]
 
@@ -177,6 +181,11 @@ class Documents(Scope):
             raise Block('unsafe snapshot') from None
         return path
 
+    @staticmethod
+    def receipt(name, text):
+        """Use the same UTF-8 JSON for the ledger digest and the actor's transcript."""
+        return json.dumps({name: text}, ensure_ascii=False)
+
     def read(self, c):
         from tools.calls import handle_function_call
         name = self.claim(c)
@@ -197,5 +206,5 @@ class Documents(Scope):
         require(all(line.startswith(f'{i}|') for i, line in enumerate(lines, 1)), 'invalid read framing')
         text = '\n'.join(line.partition('|')[2] for line in lines)
         require(text == self.docs[name].removesuffix('\n'), 'incomplete or altered read')
-        self.finish(c, json.dumps({name: text}))
+        self.finish(c, self.receipt(name, text))
         return text

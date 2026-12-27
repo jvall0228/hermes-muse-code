@@ -21,7 +21,7 @@ NAME = 'muse-moa'
 # This local process URI is part of Hermes's auxiliary-client cache key.
 # Version it with the manifest so a reload cannot reuse a previous adapter
 # once the MoA slot refreshes. It is never used as a network endpoint.
-VERSION = '0.5.0'
+VERSION = '0.5.1'
 BASE = f'exec://{NAME}/{VERSION}'
 MODELS = ('muse-ember-1.1', 'muse-spark-1.3', 'muse-wonder-full-1.0')
 BIN = Path.home() / '.local/bin/muse-bin-1.5.5-R11585.1'

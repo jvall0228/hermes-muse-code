@@ -278,15 +278,30 @@ class ProcessTest(unittest.TestCase):
             self.check_reaped(children)
 
     def test_inherited_writer_cannot_hold_up_timeout(self):
-        # The peer inherits stdout in the real OS, so killing just the leader is insufficient.
-        writer = ('import subprocess, sys, time; subprocess.Popen([sys.executable, "-I", "-B", '
-                  '"-c", "import time; time.sleep(1.6)"]); time.sleep(3)')
-        with fixture(writer) as (children, _):
-            start = time.monotonic()
-            with self.assertRaisesRegex(m.Block, 'timeout'):
-                self.client.create(**KW, timeout=.35)
-            self.assertLess(time.monotonic() - start, 1.25)
-            self.check_reaped(children)
+        # A held lease checks the actual peer lifetime, not just the Popen leader.
+        import fcntl
+        with tempfile.TemporaryDirectory() as tmp:
+            lease = Path(tmp) / 'writer.lock'
+            peer = (f'import fcntl,time; f=open({str(lease)!r}, "w"); '
+                    'fcntl.flock(f, fcntl.LOCK_EX); f.write("ready"); f.flush(); time.sleep(4)')
+            writer = ('import subprocess, sys, time; subprocess.Popen([sys.executable, "-I", "-B", '
+                      f'"-c", {peer!r}]); time.sleep(5)')
+            with fixture(writer) as (children, _):
+                start = time.monotonic()
+                with self.assertRaisesRegex(m.Block, 'timeout'):
+                    self.client.create(**KW, timeout=1)
+                self.assertLess(time.monotonic() - start, 2.5)
+                self.check_reaped(children)
+            self.assertEqual(lease.read_text(), 'ready', 'peer did not start')
+            with lease.open('r') as lock:
+                until = time.monotonic() + .5
+                while True:
+                    try:
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        self.assertLess(time.monotonic(), until, 'peer still alive after group cleanup')
+                        time.sleep(.01)
 
     def test_client_default_applies_after_stdout_eof(self):
         client = m.Client(timeout=.18)

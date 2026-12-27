@@ -38,6 +38,43 @@ def offline(event, args):
         raise RuntimeError('No external calls permitted in this test')
 
 
+def progress_controls(m, aux, client, provider, model):
+    """Accumulate a proposal without dispatch; cancel a second before iteration."""
+    tool = dict(type='function', function=dict(name='lookup', parameters=dict(
+        type='object', properties={'key': {'type': 'string'}}, required=['key'])))
+    options = dict(model=model, messages=[dict(role='user', content='offline')], tools=[tool])
+    decision = m.encode(dict(kind='lookup', answer='{"key":"one"}'))
+    original = m.BufferedStream.__next__
+    for cancel in (False, True):
+        ids = []
+
+        def consume(stream):
+            if stream._chunk is not None:
+                proposal, = stream._chunk.choices[0].delta.tool_calls
+                assert proposal.index == 0 and proposal.id
+                ids.append(proposal.id)
+                if cancel:
+                    stream._request.cancelled.set()
+            return original(stream)
+
+        with aux.aux_progress_hook(lambda *a, **k: None), patch.object(
+                m.Client, 'infer', return_value=decision) as attempts, patch.object(
+                m.BufferedStream, '__next__', new=consume):
+            try:
+                result = aux._create_with_progress(client, options, task='moa_aggregator', provider=provider)
+            except m.Block as error:
+                assert cancel and 'cancelled' in str(error)
+            else:
+                assert not cancel and result.model == MODEL
+                choice, = result.choices
+                call, = choice.message.tool_calls
+                assert choice.finish_reason == 'tool_calls' and not choice.message.content
+                assert [call.id] == ids and call.type == 'function' and call.function.name == 'lookup'
+                assert json.loads(call.function.arguments) == {'key': 'one'}
+            assert attempts.call_count == len(ids) == 1
+    print('tool streamed and late cancel blocked without replay')
+
+
 def run(mode, home):
     plugin = prepare(home)
     sys.path.insert(0, str(Path.home() / '.hermes/hermes-agent'))
@@ -63,6 +100,7 @@ def run(mode, home):
         assert get_model_context_length(PRESET, provider=mode, base_url='moa://local') == m.CONTEXT_HINT
     if mode == 'moa-progress':
         facade = moa_loop.MoAClient(PRESET)
+        progress_controls(m, auxiliary_client, facade, 'moa', PRESET)
         request = dict(model=PRESET, messages=[dict(role='user', content='offline progress check')])
         # Aggregate a real validated SDK chunk through the same fallback-prone
         # seam, with deterministic input instead of sending an external request.
@@ -86,6 +124,11 @@ def run(mode, home):
             assert attempts.call_count == 1
         return
     if mode == 'progress':
+        client = m.Client()
+        try:
+            progress_controls(m, auxiliary_client, client, m.NAME, MODEL)
+        finally:
+            client.close()
         with auxiliary_client.aux_progress_hook(lambda *a, **kw: None), patch.object(
                 m.Client, 'infer', side_effect=m.Block('unexpected Muse event')) as attempts:
             try:

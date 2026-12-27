@@ -2,13 +2,18 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
 import secrets
+import signal
 import subprocess
 import sys
+import threading
 import time
 
 ROOT = Path(__file__).resolve().parent
+TRIAL_TIMEOUT = 225
+TRIAL_GRACE = 3
 
 
 def status():
@@ -98,14 +103,57 @@ def cancel():
     print('cancellation: child reaped; client remained usable')
 
 
-def trial(lane):
+def _run_trial(lane, data, deadline, stop):
+    command = [str(ROOT / 'muse-chat'), lane]
+    if stop and stop():
+        raise InterruptedError('pair interrupted')
+    runner = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True, start_new_session=True,
+                              env={**os.environ, '_MUSE_MOA_TRIAL_DEADLINE': str(deadline),
+                                   '_MUSE_MOA_TRIAL_PARENT': str(os.getpid())})
+    # The runner gets the first chance to cancel and reap its separate Muse
+    # group. Avoid Popen.__exit__'s unbounded wait or draining inherited pipes.
+    with runner.stdin, runner.stdout, runner.stderr:
+        try:
+            payload = json.dumps(data)
+            hard_stop = deadline + TRIAL_GRACE
+            while True:
+                now = time.monotonic()
+                if stop and stop():
+                    # Only the thread owning this runner ever signals or reaps it.
+                    runner.terminate()
+                    hard_stop = min(hard_stop, now + TRIAL_GRACE)
+                    stop = None
+                remaining = hard_stop - now
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(command, TRIAL_TIMEOUT)
+                try:
+                    output, errors = runner.communicate(payload, timeout=min(.1, remaining) if stop else remaining)
+                    break
+                except subprocess.TimeoutExpired:
+                    payload = None  # Resume the same pipes; never resend stdin.
+        finally:
+            if runner.returncode is None:
+                # Only this direct child is ours. SIGKILL cannot guarantee
+                # cleanup of a worker if its owner never gets to unwind.
+                runner.kill()
+                try:
+                    runner.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    threading.Thread(target=runner.wait, daemon=True, name='trial-reap').start()
+    if time.monotonic() >= deadline:
+        raise subprocess.TimeoutExpired(command, TRIAL_TIMEOUT)
+    if runner.returncode:
+        raise subprocess.CalledProcessError(runner.returncode, command, output, errors)
+    return json.loads(output)
+
+
+def trial(lane, stop=None):
     tag = secrets.token_hex(8)
     data = dict(task='Give only the token from record release. Do not request any other record.',
                 documents={'release': tag, 'unused': secrets.token_hex(8)})
     started = time.monotonic()
-    result = subprocess.run([str(ROOT / 'muse-chat'), lane], input=json.dumps(data),
-                            capture_output=True, timeout=225, text=True, check=True)
-    row = json.loads(result.stdout)
+    row = _run_trial(lane, data, started + TRIAL_TIMEOUT, stop)
     return dict(actor=row['actor'], ok=row['read'] == ['release'] and row['answer'].strip() == tag,
                 start=started, end=time.monotonic())
 
@@ -129,8 +177,22 @@ def main():
     if opts.command == 'cancel':
         cancel()
         return 0
-    with ThreadPoolExecutor(2) as workers:
-        rows = list(workers.map(trial, opts.lanes))
+    signalled = None
+
+    def interrupt(number, frame):
+        nonlocal signalled
+        signalled = number  # No I/O, locks or exceptions in a signal handler.
+
+    previous = {s: signal.signal(s, interrupt) for s in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        with ThreadPoolExecutor(2) as workers:
+            jobs = [workers.submit(trial, lane, lambda: signalled) for lane in opts.lanes]
+    finally:
+        for s, handler in previous.items():
+            signal.signal(s, handler)
+    if signalled:
+        return 128 + signalled
+    rows = [job.result() for job in jobs]
     overlap = max(r['start'] for r in rows) < min(r['end'] for r in rows)
     print(json.dumps(dict(trials=rows, overlap=overlap)))
     return int(not (overlap and all(r['ok'] for r in rows)))

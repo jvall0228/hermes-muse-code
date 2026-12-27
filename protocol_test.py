@@ -37,7 +37,11 @@ class Protocol(unittest.TestCase):
             m.encode(float('nan'))
 
     def test_bad_shapes_are_terminal_before_inference(self):
+        opened = dict(type='object', allOf=[{'unevaluatedProperties': True}])
+        additional = dict(type='object', allOf=[{'additionalProperties': True}])
         cases = [dict(n=True), dict(n=1.0), dict(tools=[None]), dict(tools=[{'type': 'function'}]),
+                 dict(tools=[dict(type='function', function=dict(name='lookup', parameters=opened))]),
+                 dict(tools=[dict(type='function', function=dict(name='lookup', parameters=additional))]),
                  dict(tools=[dict(type='function', function={'name': [], 'parameters': SCHEMA})]),
                  dict(tool_choice={'type': 'function', 'function': None}),
                  dict(response_format=[]), dict(response_format={'type': 'json_schema'}),
@@ -103,8 +107,9 @@ class Protocol(unittest.TestCase):
 
     def test_explicit_schema_closure_stays_authoritative(self):
         fixed = {'const': {'mode': 'auto'}}
-        for clause in ('additionalProperties', 'unevaluatedProperties'):
-            schema = {'type': 'object', 'allOf': [{**fixed, clause: False}]}
+        for branch in (dict(fixed, additionalProperties=False), dict(fixed, unevaluatedProperties=False),
+                       dict(allOf=[fixed], unevaluatedProperties=False)):
+            schema = {'type': 'object', 'allOf': [branch]}
             menu = m.catalog([dict(type='function', function=dict(name='lookup', parameters=schema))], None)
             with self.assertRaises(m.Block):
                 m.decode(decision('lookup', m.encode(fixed['const'])), menu)
@@ -209,6 +214,33 @@ class Protocol(unittest.TestCase):
         with self.assertRaises(m.Block):
             m.decode('\ud800', {})
 
+    def test_literal_reference_names_are_data_not_schema_locations(self):
+        literal = {'$ref': 'opaque', '$id': 'x', '$schema': 'v1'}
+        props = {'$id': {'type': 'string'}, '$ref': {'const': literal},
+                 'value': {'enum': [literal], 'default': literal, 'examples': [literal]}}
+        schema = {'type': 'object', 'properties': props}
+        args = {'$id': 'ok', '$ref': literal, 'value': literal}
+        menu = m.catalog([dict(type='function', function=dict(name='x', parameters=schema))], None)
+        self.assertEqual(m.decode(decision('x', m.encode(args)), menu)[1], args)
+        self.assertEqual(m.response_schema(dict(type='json_schema', json_schema={'schema': schema})),
+                         ('json_schema', schema))
+        for key in ('$ref', '$id', '$schema', '$dynamicRef', '$recursiveRef'):
+            ref = {key: 'https://invalid.example/subschema'}
+            for host in ({'properties': {'const': ref}}, {'patternProperties': {'examples': ref}},
+                         {'dependentSchemas': {'default': ref}}, {'$defs': {'enum': ref}},
+                         {'allOf': [ref]}, {'not': ref}, {'additionalProperties': ref},
+                         {'properties': {'$ref': {'items': ref}}}):
+                with self.subTest(host=host), self.assertRaisesRegex(m.Block, 'nonlocal or referenced'):
+                    m.response_schema(dict(type='json_schema', json_schema={'schema': host}))
+        dependent = {'type': 'object', 'properties': props, 'dependentRequired': {'$ref': ['$id']}}
+        named = m.catalog([dict(type='function', function=dict(name='x', parameters=dependent))], None)
+        self.assertEqual(m.decode(decision('x', m.encode(args)), named)[1], args)
+        with self.assertRaisesRegex(m.Block, 'invalid arguments'):
+            m.decode(decision('x', m.encode({'$ref': literal})), named)
+        for value in ({1: 'invalid key'}, [[{42: 'nested invalid key'}]]):
+            with self.assertRaisesRegex(m.Block, 'non-string schema key'):
+                m.response_schema(dict(type='json_schema', json_schema={'schema': {'const': value}}))
+
     def test_response_schema_keys_rejected_before_json_coercion(self):
         schema = {'type': 'object', 'properties': {33: {'type': 'string'}}}
         fmt = dict(type='json_schema', json_schema=dict(schema=schema))
@@ -223,6 +255,89 @@ class Protocol(unittest.TestCase):
                 m.catalog([dict(type='function', function=dict(name='x', parameters=schema))], None)
         schema = dict(SCHEMA, unevaluatedProperties=False)
         self.assertIn('x', m.catalog([dict(type='function', function=dict(name='x', parameters=schema))], None))
+
+    def test_open_argument_policy_in_composition_fails_at_catalog(self):
+        for keyword in ('additionalProperties', 'unevaluatedProperties'):
+            self.check_composed_policy(keyword)
+
+    def check_composed_policy(self, keyword):
+        for policy in (True, {}, {'type': 'integer'}):
+            branch = {keyword: policy}
+            for clauses in ({'allOf': [branch]}, {'oneOf': [False, branch]}, {'anyOf': [True, branch]},
+                            {'if': branch}, {'if': True, 'then': branch}, {'if': False, 'else': branch},
+                            {'dependentSchemas': {'key': branch}},
+                            {'unevaluatedProperties': False, 'allOf': [{'anyOf': [branch]}]},
+                            {'allOf': [{'unevaluatedProperties': False, 'if': True,
+                                        'then': {'dependentSchemas': {'key': {'oneOf': [branch]}}}}]}):
+                schema = dict(type='object', **clauses)
+                tool = dict(type='function', function=dict(name='lookup', parameters=schema))
+                original = deepcopy(tool)
+                with self.subTest(schema=schema):
+                    with self.assertRaisesRegex(m.Block, 'unsupported open arguments'):
+                        m.catalog([tool], None)
+                    self.assertEqual(tool, original)
+
+    def test_explicitly_closed_branch_and_open_nested_value(self):
+        nested = {'type': 'object', 'additionalProperties': {'type': 'integer'}}
+        branch = {'properties': {'row': nested}, 'required': ['row'], 'additionalProperties': False}
+        schema = {'type': 'object', 'allOf': [branch]}
+        menu = m.catalog([dict(type='function', function=dict(name='x', parameters=schema))], None)
+        args = {'row': {'count': 2}}
+        self.assertEqual(m.decode(decision('x', m.encode(args)), menu)[1], args)
+        for wrong in (dict(args, extra=True), {'row': {'count': '2'}}):
+            with self.assertRaises(m.Block):
+                m.decode(decision('x', m.encode(wrong)), menu)
+
+    def test_fixed_branch_does_not_hide_an_open_argument_policy(self):
+        fixed = {'mode': 'auto'}
+        for exact in (dict(const=fixed), dict(enum=[fixed])):
+            for extra in (dict(unevaluatedProperties=True),
+                          dict(allOf=[{'unevaluatedProperties': {'type': 'integer'}}])):
+                branch = {**exact, **extra}
+                for parent in ({}, {'unevaluatedProperties': False}):
+                    schema = dict(type='object', anyOf=[branch, False], **parent)
+                    tool = dict(type='function', function=dict(name='x', parameters=schema))
+                    with self.subTest(schema=schema), self.assertRaisesRegex(m.Block, 'unsupported open'):
+                        m.catalog([tool], None)
+
+    def test_conditional_branches_without_if_are_inert(self):
+        for key in ('then', 'else'):
+            for inert in ({'unevaluatedProperties': True}, {'const': {'ignored': 1}}):
+                schema = dict(SCHEMA, allOf=[{key: inert}])
+                menu = m.catalog([dict(type='function', function=dict(name='x', parameters=schema))], None)
+                self.assertEqual(menu['x']['parameters'], dict(schema, unevaluatedProperties=False))
+                self.assertEqual(m.decode(decision('x', '{"key":"sample"}'), menu)[1]['key'], 'sample')
+                with self.assertRaises(m.Block):
+                    m.decode(decision('x', '{"key":"sample","ignored":1}'), menu)
+
+    def test_open_policy_respects_explicit_argument_contracts(self):
+        args = {'key': 1}
+        for contract, allowed in ((dict(additionalProperties=True), True),
+                                  (dict(additionalProperties=False), False),
+                                  (dict(additionalProperties={'type': 'integer'}), True),
+                                  (dict(const=args), True), (dict(enum=[args]), True)):
+            schema = dict(type='object', allOf=[{'unevaluatedProperties': True}], **contract)
+            with self.subTest(contract=contract):
+                menu = m.catalog([dict(type='function', function=dict(name='x', parameters=schema))], None)
+                self.assertEqual(menu['x']['parameters'], schema)
+                self.assertEqual(m.matches(menu['x']['parameters'], args), allowed)
+
+    def test_open_policy_is_scoped_to_positive_argument_branches(self):
+        opened = {'unevaluatedProperties': True}
+        fields = {'nested': opened, 'array': {'items': opened}, 'literal': {'const': opened}}
+        schema = {'type': 'object', 'allOf': [{'properties': fields}],
+                  'not': dict(opened, required=['blocked'])}
+        original = deepcopy(schema)
+        menu = m.catalog([dict(type='function', function=dict(name='x', parameters=schema))], None)
+        self.assertEqual(schema, original)
+        self.assertEqual(menu['x']['parameters'], dict(original, unevaluatedProperties=False))
+        args = {'nested': {'extra': 1}, 'array': [{'extra': 2}], 'literal': opened}
+        self.assertEqual(m.decode(decision('x', m.encode(args)), menu)[1], args)
+        with self.assertRaises(m.Block):
+            m.decode(decision('x', m.encode(dict(args, extra=3))), menu)
+        response = {'type': 'object', 'allOf': [opened]}
+        fmt = dict(type='json_schema', json_schema=dict(schema=response))
+        self.assertEqual(m.response_schema(fmt), ('json_schema', response))
 
     def test_nonfinite_structured_answer_rejected(self):
         with patch.object(self.client, 'infer', return_value=decision('final', '{"n":1e500}')):
