@@ -1,5 +1,5 @@
 name: muse-moa
 kind: model-provider
-version: 0.4.0
+version: 0.4.1
 description: Muse CLI chat with host-managed function proposals
 author: Local lab

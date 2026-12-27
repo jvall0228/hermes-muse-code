@@ -12,7 +12,11 @@ from providers import register_provider
 from providers.base import ProviderProfile
 
 NAME = 'muse-moa'
-BASE = 'exec://muse-moa'
+# This local process URI is part of Hermes's auxiliary-client cache key.
+# Version it with the manifest so a reload cannot reuse a previous adapter
+# once the MoA slot refreshes. It is never used as a network endpoint.
+VERSION = '0.4.1'
+BASE = f'exec://{NAME}/{VERSION}'
 MODELS = ('muse-ember-1.1', 'muse-spark-1.3', 'muse-wonder-full-1.0')
 BIN = Path.home()/'.local/bin/muse-bin-1.5.5-R11585.1'
 PIN = '5912277c370f588216b182d2df9b747cf0cfe019cb68d4b3ea5b4a4642bde272'
@@ -117,6 +121,16 @@ def events(rows, model):
     return end[0].get('text')
 
 
+def request_seconds(timeout):
+    """Resolve the numeric or HTTPX read timeout before starting a process."""
+    import math
+    value = getattr(timeout, 'read', timeout)
+    if value is None:
+        return 100
+    require(type(value) in (float, int) and math.isfinite(value) and value > 0, 'invalid timeout')
+    return min(value, 120)
+
+
 class Client:
     SUPPORTS_HERMES_TOOL_CALLS=True
     HERMES_SKIP_TRANSPORT_WRAP=True
@@ -133,6 +147,7 @@ class Client:
     cancel=close
 
     def infer(self,model,prompt,offer,timeout):
+        seconds = request_seconds(timeout)
         with BIN.open('rb') as fp:
             require(hashlib.file_digest(fp,'sha256').hexdigest()==PIN,'unqualified Muse binary')
         schema=dict(type='object',additionalProperties=False,required=['kind','answer'],properties=dict(kind=dict(type='string',enum=[*offer,'final']),answer=dict(type='string')))
@@ -148,7 +163,7 @@ class Client:
                 self.active.add(child)
             try:
                 try:
-                    raw,_=child.communicate(timeout=min(float(timeout or 100),120))
+                    raw,_=child.communicate(timeout=seconds)
                 except subprocess.TimeoutExpired:
                     child.kill();child.communicate();raise Block('Muse timeout; no replay')
                 require(not self.is_closed and child.returncode==0 and len(raw)<=4000000 and not any(w.iterdir()),'Muse failed or changed workspace')
@@ -157,7 +172,7 @@ class Client:
                 with self.lock:self.active.discard(child)
 
     def create(self,*,model,messages,tools=None,stream=False,tool_choice=None,timeout=None,response_format=None,**kw):
-        require(not self.is_closed and model in MODELS and not stream and kw.get('n',1)==1,'unsupported request')
+        require(not self.is_closed and model in MODELS and type(stream) is bool and kw.get('n',1)==1,'unsupported request')
         validate(messages);menu=catalog(tools,tool_choice)
         strict=tool_choice=='required' or isinstance(tool_choice,dict)
         fmt=(response_format or {}).get('type','text');require(fmt in ('text','json_object','json_schema'),'format')
@@ -180,7 +195,19 @@ class Client:
             msg['content']=value
         else:
             finish='tool_calls';msg['tool_calls']=[dict(id='call_'+secrets.token_hex(16),type='function',function=dict(name=name,arguments=encode(value)))]
-        return ChatCompletion(id='chatcmpl-'+secrets.token_hex(12),object='chat.completion',created=int(time.time()),model=model,choices=[dict(index=0,message=msg,finish_reason=finish)])
+        fields = dict(id='chatcmpl-'+secrets.token_hex(12), created=int(time.time()), model=model)
+        if stream:
+            # The MoA gateway always requests a chunk iterator. Never release a
+            # partial decision: event, route and schema checks must finish first.
+            from openai.types.chat import ChatCompletionChunk
+            delta = dict(msg)
+            if 'tool_calls' in msg:
+                delta['tool_calls'] = [dict(index=0, **msg['tool_calls'][0])]
+            chunk = ChatCompletionChunk(**fields, object='chat.completion.chunk',
+                choices=[dict(index=0, delta=delta, finish_reason=finish)])
+            return iter((chunk,))
+        return ChatCompletion(**fields, object='chat.completion',
+            choices=[dict(index=0, message=msg, finish_reason=finish)])
 
 class Profile(ProviderProfile):
     HERMES_SKIP_TRANSPORT_WRAP=True
