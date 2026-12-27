@@ -58,6 +58,56 @@ class StreamTest(unittest.TestCase):
         with self.assertRaisesRegex(m.Block, 'unexpected Muse event'):
             m.events([{'kind': 'tool_result'}], m.MODELS[0])
 
+    def test_text_and_tool_decisions_have_the_same_contract_in_both_modes(self):
+        from unittest.mock import patch
+        from protocol_test import TOOL, MESSAGES, decision
+        for kind, body in (('final', 'hello'), ('lookup', '{"key":"record"}')):
+            with self.subTest(kind=kind), patch.object(self.client, 'infer', return_value=decision(kind, body)):
+                kwargs = dict(messages=MESSAGES, tools=[TOOL], model=m.MODELS[0])
+                response = self.client.create(**kwargs)
+                with self.client.create(**kwargs, stream=True) as stream:
+                    first = next(stream)
+                    self.assertEqual(list(stream), [])
+                self.assertEqual(response.model, first.model)
+                self.assertEqual(first.choices[0].finish_reason, response.choices[0].finish_reason)
+                message = response.choices[0].message
+                delta = first.choices[0].delta
+                self.assertEqual(message.role, delta.role)
+                self.assertEqual(message.content, delta.content)
+                if kind == 'final':
+                    self.assertEqual(delta.content, body)
+                    self.assertFalse(message.tool_calls or delta.tool_calls)
+                else:
+                    call, = delta.tool_calls
+                    full, = message.tool_calls
+                    self.assertEqual(call.index, 0)
+                    self.assertEqual(call.function.name, full.function.name)
+                    self.assertEqual(call.function.arguments, body)
+                    self.assertNotEqual(call.id, full.id)
+                    self.assertRegex(call.id, r'^call_[0-9a-f]{32}$')
+
+    def test_early_stream_close_discards_buffered_tool_call(self):
+        from unittest.mock import patch
+        from protocol_test import TOOL, MESSAGES, decision
+        with patch.object(self.client, 'infer', return_value=decision('lookup', '{"key":"record"}')):
+            stream = self.client.create(**self.options, messages=MESSAGES, tools=[TOOL])
+        stream.close()
+        stream.close()
+        self.assertEqual(list(stream), [])
+        self.assertFalse(self.client.is_closed)
+
+    def test_cancel_after_validation_does_not_release_queued_call(self):
+        from threading import Event
+        from unittest.mock import patch
+        from protocol_test import TOOL, MESSAGES, decision
+        event = Event()
+        with patch.object(self.client, 'infer', return_value=decision('lookup', '{"key":"record"}')):
+            stream = self.client.create(**self.options, messages=MESSAGES, tools=[TOOL], cancel_event=event)
+        event.set()
+        with self.assertRaises(m.Block):
+            next(stream)
+        self.assertEqual(list(stream), [])
+
     def live_choice(self, prompt, **kwargs):
         result = self.client.chat.completions.create(
             messages=[{'role': 'user', 'content': prompt}], **self.options, **kwargs)
