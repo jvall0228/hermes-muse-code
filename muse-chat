@@ -1,0 +1,5 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")"
+export TMPDIR="$HOME/.hermes/cache/scratch"
+exec "$HOME/.hermes/hermes-agent/venv/bin/python" -B "$PWD/ask.py" "${1:-ops}"

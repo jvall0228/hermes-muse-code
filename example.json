@@ -1,0 +1,1 @@
+{"task":"Compare baseline and proposed. Return the latency decrease in milliseconds and percent. Cite both labels.","documents":{"baseline":"Latency: 200 ms.\nMeasurement: median.","proposed":"Latency: 150 ms.\nMeasurement: median."}}

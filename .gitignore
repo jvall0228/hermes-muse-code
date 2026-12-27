@@ -1,0 +1,35 @@
+# Credentials, private inputs and local state
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.sqlite*
+*.db*
+*.log
+*.jsonl
+*.json
+!example.json
+config.yaml
+credentials*
+.auth*
+.hermes/
+.muse/
+
+# Raw experiments and local packaging
+evidence/
+trial/
+preflight/
+results/
+*.zip
+*.tar.gz
+.DS_Store
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
