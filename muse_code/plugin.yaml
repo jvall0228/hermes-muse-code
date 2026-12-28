@@ -1,0 +1,5 @@
+name: muse-code
+kind: model-provider
+version: 0.6.0
+description: Muse models for Hermes through the Muse Code CLI
+author: Local lab

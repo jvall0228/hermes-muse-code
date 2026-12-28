@@ -44,25 +44,25 @@ def status():
         check(inventory(src) == inventory(dest), 'installed files differ')
 
     installed = get_hermes_home() / 'plugins'
-    check(not (installed / 'muse-moa').exists(), 'duplicate flat provider installation')
-    compare(ROOT / 'muse_moa_guard', installed / 'muse-moa-guard')
-    compare(ROOT / 'muse_moa', installed / 'model-providers/muse-moa')
-    profile = get_provider_profile('muse-moa')
-    check(profile is not None and provider_source('muse-moa') == 'user', 'missing user provider')
+    check(not (installed / 'muse-code').exists(), 'duplicate flat provider installation')
+    compare(ROOT / 'muse_code_guard', installed / 'muse-code-guard')
+    compare(ROOT / 'muse_code', installed / 'model-providers/muse-code')
+    profile = get_provider_profile('muse-code')
+    check(profile is not None and provider_source('muse-code') == 'user', 'missing user provider')
     provider = sys.modules[type(profile).__module__]
     directory = Path(provider.__file__).resolve().parent
     # On this Hermes revision a user provider executes from a frozen copy,
     # NOT directly from the installed folder. Verify both copies independently.
     snapshot_root = get_default_hermes_root().resolve() / 'runtime/provider-plugins'
-    check(directory.is_relative_to(snapshot_root) and directory.name == 'muse-moa',
+    check(directory.is_relative_to(snapshot_root) and directory.name == 'muse-code',
           'unexpected provider source')
-    compare(ROOT / 'muse_moa', directory)
-    for package in ('muse_moa', 'muse_moa_guard'):
+    compare(ROOT / 'muse_code', directory)
+    for package in ('muse_code', 'muse_code_guard'):
         version = yaml.safe_load((ROOT / package / 'plugin.yaml').read_text())['version']
-        check(profile.base_url == f'exec://muse-moa/{version}', 'release versions differ')
+        check(profile.base_url == f'exec://muse-code/{version}', 'release versions differ')
     with provider.BIN.open('rb') as binary:
         check(hashlib.file_digest(binary, 'sha256').hexdigest() == provider.PIN, 'unqualified binary')
-    for route in ('moa', 'muse-moa'):
+    for route in ('moa', 'muse-code'):
         failure = classify_api_error(provider.Block('offline probe'), provider=route)
         check(not any((failure.retryable, failure.should_fallback, failure.should_compress,
                        failure.should_rotate_credential)) and failure.error_context.get('interrupted')

@@ -1,37 +1,47 @@
-# Hermes Muse MoA 0.5.2
+# Muse Code provider for Hermes
 
-A synchronous text provider for Hermes and Mixture of Agents (MoA). Ember, Spark and Wonder Full can act or advise through the signed-in Muse Code CLI. The model can propose one function per completion. **Only the calling host can authorize and execute it.** This does not grant native Muse MCP permissions.
+Use Muse Ember, Spark, and Wonder Full in Hermes through your signed-in Muse Code CLI. Select the provider directly in Hermes; **Mixture of Agents (MoA) is optional.** The installed provider ID is `muse-code`; it is distinct from the older `muse-code-exec` bridge and any local `muse` alias.
 
-The qualification target is short or bounded text and approved read-only tool loops on the original Mac. This is not an OS sandbox, a blanket replacement for other providers, or approval for unattended writes. Checking out the project does not install anything.
+The provider supports text chat and one Hermes tool proposal per completion. **Hermes authorizes and executes tools, not Muse Code.** This release was tested for bounded text and approved read-only workflows on Apple Silicon. It does not grant native Muse MCP permissions or provide an independent OS sandbox.
 
-Version 0.5.2 doubles the complete prompt budget from 256 KiB to 512 KiB for Ember, Spark and Wonder Full. It retains the 0.5.1 validation and cancellation fixes. Do not install the withdrawn 0.5.0 candidate.
+## Try it directly
 
-## Installed use
+After [installing both components](#install-both-components), verify the installation and try a text reply. No preset or second provider account is needed.
 
 ```bash
-hermes plugins doctor --ci model-providers/muse-moa
-hermes plugins doctor --ci muse-moa-guard
+hermes plugins doctor --ci model-providers/muse-code
+hermes plugins doctor --ci muse-code-guard
 "$HOME/.hermes/hermes-agent/venv/bin/python" -B "$PWD/check.py" status
-hermes moa list
-# Explicit calls below consume subscription quota.
-hermes chat --oneshot --provider muse-moa -m muse-ember-1.1 -q 'Return only: ready'
-hermes chat --oneshot --provider moa -m muse-wonder -q 'Compare two ways to schedule a daily backup. No tools.'
+# This request uses your Muse Code account's quota.
+hermes chat --oneshot --provider muse-code -m muse-ember-1.1 -q 'Return only: ready'
 ```
 
-The optional `muse-ember`, `muse-spark` and `muse-wonder` presets on the original Mac use `muse-moa:muse-ember-1.1`, `muse-moa:muse-spark-1.3` and `muse-moa:muse-wonder-full-1.0`, respectively. Each has one `zai:glm-5.3` advisor per user turn. Presets are not installed by this repo. The `muse` alias and `muse-code-exec` are separate routes. A bare `/moa` need not select one of these presets.
+Also available: `muse-spark-1.3` and `muse-wonder-full-1.0`.
 
 ## Install both components
 
-This build targets Hermes revision `8da856697f53` in **in-process** mode on macOS. It uses Python 3.14.9 with OpenAI SDK 2.54.0 and jsonschema 4.26.0. Client-only tests also run on Python 3.11.16 with SDK 2.24.0. Hermes bootstrap can relaunch a venv command on another interpreter. The pinned executable is `~/.local/bin/muse-bin-1.5.5-R11585.1`; the provider verifies its SHA-256 on every launch. No binary, token, config or benchmark input is distributed. A CLI or runtime update requires requalification. Do not weaken plugin isolation, sandboxing or approvals to run this build.
+This build targets Hermes revision `8da856697f53` in **in-process** mode on Apple Silicon macOS. It uses Python 3.14.9 with OpenAI SDK 2.54.0 and jsonschema 4.26.0. Client-only tests also run on Python 3.11.16 with SDK 2.24.0. Hermes bootstrap can relaunch a venv command on another interpreter.
+
+Install Muse Code from [Meta's official instructions](https://dev.meta.ai/docs/muse-code) using the default install directory and sign in with your own account. Run `muse --version`: the supported stable build is `1.5.5-R11585.1`, confirmed against Meta's stable channel on 2026-12-28. The official launcher puts the native executable at `~/.local/bin/muse-bin-1.5.5-R11585.1`; there is no separate binary to copy from another Mac. The provider launches that executable directly and verifies its SHA-256 on every launch rather than running the auto-updating launcher. Intel Macs and later CLI builds are not yet qualified. If your installer reports a newer build, do not bypass the check: qualify that build and update the provider first.
+
+No binary, token, config or benchmark input is distributed. Do not weaken plugin isolation, sandboxing or approvals to run this build.
 
 | Source directory | Destination relative to the intended Hermes home | Purpose |
 |---|---|---|
-| `muse_moa_guard/` | `plugins/muse-moa-guard/` | One `transform_api_error_classification` hook, no tools. Only checks the virtual `moa` provider and a typed Muse abort marker. No prompt, error body or credential is read or logged by the hook. |
-| `muse_moa/` | `plugins/model-providers/muse-moa/` | Process transport, schemas, prompt budget and SDK adapter. **Copy the entire directory**; two files are no longer sufficient. |
+| `muse_code_guard/` | `plugins/muse-code-guard/` | One `transform_api_error_classification` hook, no tools. Only checks the virtual `moa` provider and a typed Muse abort marker. No prompt, error body or credential is read or logged by the hook. |
+| `muse_code/` | `plugins/model-providers/muse-code/` | Process transport, schemas, prompt budget and SDK adapter. **Copy the entire directory**; two files are no longer sufficient. |
 
-Run `check.py status` from the matching release directory after installation. It verifies the on-disk pair, loaded provider, CLI pin and both no-replay classifiers in a fresh process; a live gateway is a separate check. Validate both source directories and run the offline checks below. Enable `muse-moa-guard` first with `hermes plugins enable muse-moa-guard`, then install the complete provider and enable `model-providers/muse-moa` if needed. Do not grant any tool overrides. Verify both with Plugin Doctor. Keep a backup outside plugin discovery; on upgrade replace the complete provider directory together, not file by file. Do not enable a second copy at a different plugin path. Restore the prior complete directory to roll back; disable the guard only after no active route needs it.
+Run `check.py status` from the matching release directory after installation. It verifies the on-disk pair, loaded provider, CLI pin and both no-replay classifiers in a fresh process; a live gateway is a separate check. Validate both source directories and run the offline checks below. Enable `muse-code-guard` first with `hermes plugins enable muse-code-guard`, then install the complete provider and enable `model-providers/muse-code` if needed. Do not grant any tool overrides. Verify both with Plugin Doctor. Keep a backup outside plugin discovery; on upgrade replace the complete provider directory together, not file by file. Do not enable a second copy at a different plugin path. Restore the prior complete directory to roll back; disable the guard only after no active route needs it.
 
-The guard is required for native MoA: Hermes classifies outer failures under `moa`, not the actor. The direct classifier and hook both stop retries, fallback, credential rotation and resend without streaming for terminal adapter aborts. They do not change the host's authorization decision. There is no cross-request deduplication or guarantee against manual resubmission. Validate with the actual host after every upgrade. Do not rely on plugin discovery alone: hot reloads can retain the old route until the MoA slot cache expires. Confirm `exec://muse-moa/0.5.2` on a new session. The URI is a versioned local client identity, not a network endpoint.
+The direct classifier stops retries, fallback, credential rotation and resend without streaming for terminal adapter aborts. The companion guard preserves the same behavior on the optional MoA route; it does not activate MoA or change tool authorization. There is no cross-request deduplication or guarantee against manual resubmission. Validate with the actual host after every upgrade. Do not rely on plugin discovery alone: hot reloads can retain the old route until the MoA slot cache expires. Confirm `exec://muse-code/0.6.0` on a new session. The URI is a versioned local client identity, not a network endpoint.
+
+## Upgrading from `muse-moa` (0.5.x)
+
+Release 0.6.0 renames the provider to `muse-code` and the guard to `muse-code-guard`. Back up the previous plugin directories and Hermes configuration. Install and verify the new pair in a disposable Hermes profile first. When migrating an existing installation, update explicit provider selections, aliases, and every MoA actor or advisor slot that uses `muse-moa`. Disable the old guard when enabling the new one; both recognize the same terminal error marker. Once consumers have moved, remove the old pair from plugin discovery. To roll back, restore the old pair and its original provider IDs in your configuration. The legacy `muse-code-exec` bridge is not part of this migration.
+
+## Optional: Mixture of Agents
+
+Use any of the three models as an actor or advisor in a Hermes MoA preset. Select the provider explicitly, for example `muse-code:muse-wonder-full-1.0`. This repository does not install presets or select an advisor. Keep `muse-code-guard` enabled for MoA because Hermes classifies failures under the outer `moa` route rather than the underlying provider.
 
 ## Request and process contract
 
@@ -74,6 +84,8 @@ From this directory on the qualified Hermes installation. The following checks a
 
 ```bash
 set -eu
+# Disposable test profiles should not trigger dependency installs.
+export HERMES_DISABLE_LAZY_INSTALLS=1
 PY="$HOME/.hermes/hermes-agent/venv/bin/python"
 for suite in host stream process protocol budget diagnostics; do
   "$PY" -B "$PWD/${suite}_test.py" -v
@@ -82,8 +94,8 @@ for route in direct moa progress moa-progress; do
   "$PY" -B "$PWD/replay_check.py" "$route"
 done
 "$PY" -B "$PWD/cap.py" offline
-hermes plugins validate "$PWD/muse_moa_guard"
-hermes plugins validate "$PWD/muse_moa"
+hermes plugins validate "$PWD/muse_code_guard"
+hermes plugins validate "$PWD/muse_code"
 ```
 
 `cap.py offline` must return zero with a nonempty, individually and jointly valid inventory. Its byte counts are for that process's tool catalog and a single simple user message, not your session's remaining context. It never executes any of the listed functions. `host_test.py` includes the basic provider tests. Live stream checks are skipped unless requested.

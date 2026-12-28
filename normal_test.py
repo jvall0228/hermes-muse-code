@@ -3,7 +3,7 @@ D=pathlib.Path(__file__).resolve().parent
 sys.path[:0]=[str(D),str(pathlib.Path.home()/'.hermes/hermes-agent')]
 import hermes_bootstrap
 from run_agent import AIAgent
-import muse_moa as m
+import muse_code as m
 class Normal(unittest.TestCase):
  def test_contract(self):
   tool=dict(type='function',function=dict(name='lookup',parameters=dict(type='object',properties={'key':{'type':'string'}},required=['key'])))

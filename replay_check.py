@@ -15,15 +15,15 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parent
 MODEL = 'muse-ember-1.1'
 PRESET = 'isolated-ember'
-GUARD = 'muse-moa-guard'
+GUARD = 'muse-code-guard'
 
 
 def prepare(home):
     os.environ['HERMES_HOME'] = str(home)
-    plugin = home / 'plugins/model-providers/muse-moa'
-    shutil.copytree(ROOT / 'muse_moa', plugin, ignore=shutil.ignore_patterns('__pycache__'))
-    shutil.copytree(ROOT / 'muse_moa_guard', home / 'plugins' / GUARD)
-    slot = dict(provider='muse-moa', model=MODEL)
+    plugin = home / 'plugins/model-providers/muse-code'
+    shutil.copytree(ROOT / 'muse_code', plugin, ignore=shutil.ignore_patterns('__pycache__'))
+    shutil.copytree(ROOT / 'muse_code_guard', home / 'plugins' / GUARD)
+    slot = dict(provider='muse-code', model=MODEL)
     # No fanout or credentials: exercise only the real aggregator and recovery loop.
     composition = dict(enabled=False, aggregator=slot, reference_models=[slot])
     config = dict(plugins=dict(enabled=[GUARD]),
@@ -86,7 +86,7 @@ def run(mode, home):
     from agent.error_classifier import classify_api_error
 
     assert get_config_path() == home / 'config.yaml' and not load_config().get('fallback_model')
-    m = sys.modules[type(get_provider_profile('muse-moa')).__module__]
+    m = sys.modules[type(get_provider_profile('muse-code')).__module__]
     for file in plugin.glob('*.py'):
         loaded = Path(m.__file__).parent / file.name
         assert hashlib.sha256(loaded.read_bytes()).digest() == hashlib.sha256(file.read_bytes()).digest()

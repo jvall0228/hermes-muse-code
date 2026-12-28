@@ -1,7 +1,0 @@
-name: muse-moa-guard
-kind: standalone
-version: 0.5.2
-description: Preserve terminal Muse MoA provider errors through the virtual MoA route
-author: Local lab
-provides_hooks:
-  - transform_api_error_classification

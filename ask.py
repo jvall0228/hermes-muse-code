@@ -19,9 +19,9 @@ from hermes_constants import get_hermes_home
 from hermes_cli.moa_config import resolve_moa_preset
 from hermes_cli.config import load_config
 from hermes_sdk.providers import interrupted
-import muse_moa as ms
+import muse_code as ms
 from host import Documents
-from muse_moa import require
+from muse_code import require
 ROUTES={'GLM53':('zai','glm-5.3','api.z.ai'),'GLM54':('zai','glm-5.4','api.z.ai'),
         'Sol':('openai-codex','gpt-6.2-sol','chatgpt.com'),'Neon':('google-ai-ultra','gemini-4-neon','generativelanguage.googleapis.com')}
 LANES={'ops':(0,['GLM53']),'design':(1,['GLM54','Sol']),'ideas':(1,['Neon']),'style':(2,['Sol']),'wonder':(2,['GLM53']),'spark':(1,['GLM53'])}

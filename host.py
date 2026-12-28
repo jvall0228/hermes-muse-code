@@ -9,7 +9,7 @@ import stat
 from contextlib import closing, contextmanager
 from pathlib import Path
 from types import SimpleNamespace as NS
-from muse_moa import Block, loads, require
+from muse_code import Block, loads, require
 
 
 def utf8(text, kind):

@@ -41,7 +41,9 @@ class StreamTest(unittest.TestCase):
         version = yaml.safe_load(Path(m.__file__).with_name('plugin.yaml').read_text())['version']
         def key(address):
             return _client_cache_key(m.NAME, async_mode=False, model=m.MODELS[1], base_url=address)
-        self.assertNotEqual(key('exec://muse-moa'), key(m.BASE))
+        self.assertEqual(m.NAME, 'muse-code')
+        self.assertNotEqual(key('exec://muse-moa/0.5.2'), key(m.BASE))
+        self.assertNotEqual(key('exec://muse-code'), key(m.BASE))
         self.assertEqual(m.BASE, f'exec://{m.NAME}/{version}')
         self.assertEqual(self.client.base_url, m.profile.base_url)
 

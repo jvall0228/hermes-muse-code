@@ -252,13 +252,13 @@ class Diagnostics(unittest.TestCase):
 
     def test_status_rejects_untracked_files_and_shadow_installations(self):
         import check
-        for extra in ('model-providers/muse-moa/old.py', 'muse-moa-guard/nested/extra.yaml',
-                      'muse-moa-guard/old.py', 'muse-moa/plugin.yaml'):
+        for extra in ('model-providers/muse-code/old.py', 'muse-code-guard/nested/extra.yaml',
+                      'muse-code-guard/old.py', 'muse-code/plugin.yaml'):
             with self.subTest(extra=extra), tempfile.TemporaryDirectory() as tmp:
                 home = Path(tmp)
                 plugins = home / 'plugins'
-                shutil.copytree(ROOT / 'muse_moa', plugins / 'model-providers/muse-moa')
-                shutil.copytree(ROOT / 'muse_moa_guard', plugins / 'muse-moa-guard')
+                shutil.copytree(ROOT / 'muse_code', plugins / 'model-providers/muse-code')
+                shutil.copytree(ROOT / 'muse_code_guard', plugins / 'muse-code-guard')
                 leftover = plugins / extra
                 leftover.parent.mkdir(parents=True, exist_ok=True)
                 leftover.touch()

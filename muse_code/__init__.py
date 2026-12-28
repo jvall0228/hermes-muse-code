@@ -17,11 +17,11 @@ from .protocol import (
     SAFE, Validator, catalog, decode, encode, events, loads, matches, payloads, response_schema, validate,
 )
 
-NAME = 'muse-moa'
+NAME = 'muse-code'
 # This local process URI is part of Hermes's auxiliary-client cache key.
 # Version it with the manifest so a reload cannot reuse a previous adapter
 # once the MoA slot refreshes. It is never used as a network endpoint.
-VERSION = '0.5.2'
+VERSION = '0.6.0'
 BASE = f'exec://{NAME}/{VERSION}'
 MODELS = ('muse-ember-1.1', 'muse-spark-1.3', 'muse-wonder-full-1.0')
 BIN = Path.home() / '.local/bin/muse-bin-1.5.5-R11585.1'
@@ -213,7 +213,7 @@ def classify(error, **kwargs):
 
 
 profile = Profile(
-    name=NAME, display_name='Muse MoA', description='Read-only Muse CLI: host-managed function proposals',
+    name=NAME, display_name='Muse Code', description='Muse models through the Muse Code CLI',
     env_vars=(), base_url=BASE, auth_type='external_process', api_mode='chat_completions',
     supports_vision=False, default_max_tokens=4096, process_command=str(BIN), process_args=('exec',),
     fallback_models=MODELS, classify_api_error=classify,
@@ -222,4 +222,4 @@ register_provider(profile)
 
 
 def register(ctx):
-    """Model providers register on import; lifecycle hooks live in muse_moa_guard."""
+    """Model providers register on import; lifecycle hooks live in muse_code_guard."""
