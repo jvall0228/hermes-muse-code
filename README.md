@@ -105,6 +105,10 @@ Pass one JSON object (at most 65,536 bytes) with a nonblank `task` and optionall
 - Prepared advisor text is separate from the task and document snapshots. It may contain CRLF and Unicode line breaks, but the transcript must preserve that text exactly. Blank guidance, lone carriage returns and other disallowed controls stop the runner before it calls the actor.
 - Only explicitly supplied snapshots are available. The ledger binds the issued call ID, label, argument and receipt hash to the task, in order. One successful claim consumes the label even when the read subsequently fails. The runner assumes a trusted, owner-private directory. Identity checks before and after dispatch are not a sandbox against a hostile same-user process. Temporary snapshots do not prevent upstream or Hermes logging. Do not submit secrets.
 
+## License
+
+The adapter source and its documentation are available under the [MIT License](LICENSE). The license does not cover the Muse Code CLI, Meta models or services, credentials, or third-party dependencies. Those remain subject to their own terms and licenses.
+
 ## Verification
 
 From this directory on the qualified Hermes installation. The following checks are offline with respect to inference. The replay tests create disposable homes, deny outbound calls and exercise real Hermes error recovery with controlled failures. They do not send prompts to a model. The tests are written for the pinned Hermes interfaces; run in a fresh process outside other sessions.
