@@ -1,5 +1,7 @@
 # Muse Code provider for Hermes
 
+**Public beta:** v0.6.1 was tested on one Apple Silicon Mac. Intel Macs, other CLI builds, and live gateway deployments are not qualified for this beta. Start with the direct text smoke test below.
+
 Use Muse Ember, Spark, and Wonder Full in Hermes through your signed-in Muse Code CLI. Select the provider directly in Hermes; **Mixture of Agents (MoA) is optional.** The installed provider ID is `muse-code`; it is distinct from the older `muse-code-exec` bridge and any local `muse` alias.
 
 The provider supports text chat and one Hermes tool proposal per completion. **Hermes authorizes and executes tools, not Muse Code.** This release was tested for bounded text and approved read-only workflows on Apple Silicon. It does not grant native Muse MCP permissions or provide an independent OS sandbox.
@@ -79,9 +81,9 @@ Use any of the three models as an actor or advisor in a Hermes MoA preset. Selec
 - Prompts and schemas are temporarily written to private scratch files. Normal cleanup is not secure deletion, and abrupt host termination can leave files behind. The CLI path must be trusted and not concurrently replaced: a pre-launch hash is not a defense against a hostile process running as the same user.
 - Text only. No parallel proposals, image input, guaranteed sampling/output-token control or billing-grade usage reporting. JSON Schema `format` is an annotation, not a checked constraint. Matching transcript IDs establish structure, not proof that a tool actually ran. The host must enforce execution authority and provenance; never replay a denied native operation through another route.
 
-## Optional one-shot document runner
+## Developer example: one-shot document runner
 
-This is separate from the gateway. `ask.py` sets a temporary preset inside one process; do not import it into a shared server. `host.py` uses per-run SQLite claims and receipt hashes. Interrupted jobs are not resumable. Use a configured Mac with the default Hermes checkout at `~/.hermes/hermes-agent`, its `venv`, writable `~/.hermes/cache/scratch`, a signed-in Muse CLI and an available advisor route. The runner refuses a configured fallback chain. Don't change live settings just to run a test.
+This separate example is not part of the supported public beta. `ask.py` sets a temporary preset inside one process; do not import it into a shared server. `host.py` uses per-run SQLite claims and receipt hashes. Interrupted jobs are not resumable. Use a configured Mac with the default Hermes checkout at `~/.hermes/hermes-agent`, its `venv`, writable `~/.hermes/cache/scratch`, a signed-in Muse CLI and an available advisor route. The runner refuses a configured fallback chain. Don't change live settings just to run a test.
 
 ```bash
 ./muse-chat ops < example.json

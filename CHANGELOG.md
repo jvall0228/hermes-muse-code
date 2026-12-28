@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.1 (release candidate)
+## 0.6.1 (public beta)
 
 - Added a fresh-install recipe with conflict checks for the previous provider and guard names.
 - Turned Muse Code contributor mode off per request without modifying the user's CLI settings.
