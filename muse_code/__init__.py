@@ -21,13 +21,14 @@ NAME = 'muse-code'
 # This local process URI is part of Hermes's auxiliary-client cache key.
 # Version it with the manifest so a reload cannot reuse a previous adapter
 # once the MoA slot refreshes. It is never used as a network endpoint.
-VERSION = '0.6.0'
+VERSION = '0.6.1'
 BASE = f'exec://{NAME}/{VERSION}'
 MODELS = ('muse-ember-1.1', 'muse-spark-1.3', 'muse-wonder-full-1.0')
 BIN = Path.home() / '.local/bin/muse-bin-1.5.5-R11585.1'
 PIN = '5912277c370f588216b182d2df9b747cf0cfe019cb68d4b3ea5b4a4642bde272'
 FLAGS = (
     '--preset', 'empty', '--permission-profile', ':read-only', '--no-session-log',
+    '--contributor-mode', 'off',
     '--disable-shell', '--disable-write', '--disable-web-tools', '--disable-reminders',
     '--disable-request-user-input', '--no-foreign-personal-context', '--max-model-steps', '1',
 )

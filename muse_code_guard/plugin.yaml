@@ -1,6 +1,6 @@
 name: muse-code-guard
 kind: standalone
-version: 0.6.0
+version: 0.6.1
 description: Preserve terminal Muse Code provider errors through the virtual MoA route
 author: Local lab
 provides_hooks:

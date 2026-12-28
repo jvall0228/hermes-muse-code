@@ -164,6 +164,7 @@ class ProcessTest(unittest.TestCase):
                     self.assertEqual(set(kwargs['env']), {'HOME', 'PATH', 'LANG', 'TMPDIR'})
                     self.assertTrue(kwargs['start_new_session'])
                     self.assertEqual(argv[argv.index('--permission-profile') + 1], ':read-only')
+                    self.assertEqual(argv[argv.index('--contributor-mode') + 1], 'off')
                     self.assertEqual(argv[argv.index('--max-model-steps') + 1], '1')
                     for flag in ('--disable-shell', '--disable-write', '--disable-web-tools',
                                  '--no-session-log', '--no-foreign-personal-context'):
@@ -301,6 +302,33 @@ class ProcessTest(unittest.TestCase):
                         break
                     except BlockingIOError:
                         self.assertLess(time.monotonic(), until, 'peer still alive after group cleanup')
+                        time.sleep(.01)
+
+    def test_success_reaps_same_group_peer_that_closed_stdout(self):
+        import fcntl
+        with tempfile.TemporaryDirectory() as tmp:
+            lease = Path(tmp) / 'peer.lock'
+            peer = (f'import fcntl,time; f=open({str(lease)!r}, "w"); '
+                    'fcntl.flock(f, fcntl.LOCK_EX); f.write("ready"); f.flush(); time.sleep(3)')
+            leader = ('import pathlib, subprocess, sys, time; '
+                      f'subprocess.Popen([sys.executable, "-I", "-B", "-c", {peer!r}], '
+                      'stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL); '
+                      f'p=pathlib.Path({str(lease)!r}); end=time.monotonic()+2\n'
+                      'while not (p.exists() and p.read_text()):\n'
+                      ' assert time.monotonic() < end\n time.sleep(.01)\n'
+                      'print(' + repr(events()) + ')')
+            with fixture(leader) as (children, _):
+                result = self.client.create(**KW, timeout=3)
+                self.assertEqual(result.choices[0].message.content, 'ready')
+                self.check_reaped(children)
+            with lease.open() as lock:
+                until = time.monotonic() + .5
+                while True:
+                    try:
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        self.assertLess(time.monotonic(), until, 'peer survived successful leader exit')
                         time.sleep(.01)
 
     def test_client_default_applies_after_stdout_eof(self):

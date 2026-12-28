@@ -1,7 +1,9 @@
 """Bounded POSIX transport. Only the request owner touches the child's descriptors."""
+from contextlib import closing
 import hashlib
 import os
 from pathlib import Path
+import select
 import selectors
 import signal
 import subprocess
@@ -38,6 +40,28 @@ class Request:
         return remaining
 
 
+def wait_for_exit(child, request):
+    """Observe leader exit without reaping it (which would release the PID)."""
+    if hasattr(select, 'kqueue'):
+        with closing(select.kqueue()) as queue:
+            event = select.kevent(child.pid, filter=select.KQ_FILTER_PROC,
+                                  flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                                  fflags=select.KQ_NOTE_EXIT)
+            try:
+                queue.control([event], 0, 0)
+            except ProcessLookupError:
+                # Darwin may return ESRCH when the leader already exited.
+                return
+            while not queue.control(None, 1, min(POLL, request.remaining())):
+                pass
+    elif hasattr(os, 'waitid'):
+        flags = os.WEXITED | os.WNOHANG | os.WNOWAIT
+        while os.waitid(os.P_PID, child.pid, flags) is None:
+            time.sleep(min(POLL, request.remaining()))
+    else:
+        raise Block('Cannot safely observe Muse process exit on this platform')
+
+
 def collect(child, request):
     """Read at most the cap plus one sentinel byte. EOF isn't a process exit."""
     data = bytearray()
@@ -56,12 +80,7 @@ def collect(child, request):
                 break
             require(len(data) + len(chunk) <= MAX_OUTPUT, 'Muse output limit exceeded')
             data.extend(chunk)
-    while True:
-        try:
-            child.wait(timeout=min(POLL, request.remaining()))
-            break
-        except subprocess.TimeoutExpired:
-            continue
+    wait_for_exit(child, request)
     request.remaining()
     return data
 
@@ -73,6 +92,8 @@ def cleanup(child):
         if child.returncode is None:
             try:
                 os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass  # The whole group has already exited.
             except OSError:
                 child.kill()
     finally:
