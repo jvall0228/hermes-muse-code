@@ -2,7 +2,7 @@
 from .errors import require
 from .protocol import encode
 
-MAX_PROMPT = 256 * 1024
+MAX_PROMPT = 512 * 1024
 # This is the adapter's planning estimate for Hermes, not a model context claim.
 # The exact check below is authoritative for non-ASCII data, JSON escapes, etc.
 CONTEXT_HINT = MAX_PROMPT // 4
